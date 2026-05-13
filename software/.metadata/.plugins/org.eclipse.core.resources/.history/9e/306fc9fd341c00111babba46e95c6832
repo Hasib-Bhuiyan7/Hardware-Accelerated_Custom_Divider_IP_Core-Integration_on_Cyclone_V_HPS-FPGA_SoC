@@ -1,0 +1,149 @@
+/* COE838 - System-on-Chip
+ * Lab 4 - Custom DIVIDER IP for HPS/FPGA Systems
+ * main.c
+ *	
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <time.h>
+#include <sys/mman.h>
+#include <stdint.h>
+#include "hwlib.h"
+#include "socal/socal.h"
+#include "socal/hps.h"
+#include "socal/alt_gpio.h"
+#include "hps_0.h"
+
+#define LW_SIZE         0x00200000
+#define LWHPS2FPGA_BASE 0xff200000
+
+volatile uint32_t *div_control = NULL;
+volatile uint32_t *div_data    = NULL;
+
+int div_success = 0;
+int div_total   = 0;
+
+/* Reset DIV hardware unit */
+void reset_system() {
+    alt_write_word(div_control + 1, 0x1);   // assert reset
+    alt_write_word(div_control + 1, 0x0);   // deassert reset
+    usleep(1000);
+}
+
+/* Write inputs and start division
+   Register map from VHDL:
+   div_data + 0 = denominator
+   div_data + 1 = numerator
+*/
+void start_div(uint32_t numerator, uint32_t denominator) {
+    alt_write_word(div_data + 0, denominator);
+    alt_write_word(div_data + 1, numerator);
+
+    alt_write_word(div_control + 0, 0x1);   // start pulse
+    alt_write_word(div_control + 0, 0x0);   // clear start
+}
+
+/* Read result and verify */
+void read_output(uint32_t numerator_input, uint32_t denominator_input) {
+    uint32_t quotient, remainder;
+    uint32_t denominator_echo, numerator_echo;
+    uint32_t expected_q, expected_r;
+
+    /* done is at div_control + 2 */
+    while (!(alt_read_word(div_control + 2) & 0x1));
+
+    quotient         = alt_read_word(div_data + 0);
+    remainder        = alt_read_word(div_data + 1);
+    denominator_echo = alt_read_word(div_data + 2);
+    numerator_echo   = alt_read_word(div_data + 3);
+
+    if (denominator_input == 0) {
+        expected_q = 0xFFFF;
+        expected_r = numerator_input;
+    } else {
+        expected_q = numerator_input / denominator_input;
+        expected_r = numerator_input % denominator_input;
+    }
+
+    printf("DIV Start       : Numerator = 0x%08X (%u), Denominator = 0x%08X (%u)\n",
+           numerator_input, numerator_input, denominator_input, denominator_input);
+
+    printf("DIV Result      : Quotient = 0x%08X (%u), Remainder = 0x%08X (%u)\n",
+           quotient, quotient, remainder, remainder);
+
+    printf("Expected Result : Quotient = 0x%08X (%u), Remainder = 0x%08X (%u)\n",
+           expected_q, expected_q, expected_r, expected_r);
+
+    if ((quotient == expected_q) && (remainder == expected_r)) {
+        printf("[SUCCESS]\n");
+        div_success++;
+    } else {
+        printf("[FAIL]\n");
+    }
+
+    div_total++;
+    printf("------------------------------------------------\n");
+    usleep(1000);
+}
+
+int main(int argc, char **argv) {
+    int fd, j;
+    void *virtual_base;
+
+    uint32_t test_cases[30][2] = {
+        {0x00, 0x01}, {0x01, 0x01}, {0x05, 0x02}, {0x0A, 0x02}, {0x0F, 0x03},
+        {0x10, 0x04}, {0x20, 0x05}, {0x32, 0x08}, {0x3C, 0x0A}, {0x50, 0x10},
+        {0x64, 0x20}, {0x78, 0x32}, {0x80, 0x40}, {0x90, 0x50}, {0xA0, 0x64},
+        {0xB4, 0x78}, {0xC8, 0x80}, {0xFF, 0x10}, {0x7F, 0x07}, {0x0F, 0x00},
+        {0x01, 0x02}, {0x02, 0x03}, {0x03, 0x04}, {0x04, 0x05}, {0x05, 0x06},
+        {0x06, 0x07}, {0x07, 0x08}, {0x08, 0x09}, {0x09, 0x0A}, {0xffff, 0x0B}
+    };
+
+    div_success = 0;
+    div_total   = 0;
+
+    fd = open("/dev/mem", (O_RDWR | O_SYNC));
+    if (fd == -1) {
+        printf("ERROR: could not open /dev/mem...\n");
+        return 1;
+    }
+
+    virtual_base = mmap(NULL, LW_SIZE, (PROT_READ | PROT_WRITE), MAP_SHARED, fd, LWHPS2FPGA_BASE);
+    if (virtual_base == MAP_FAILED) {
+        printf("ERROR: mmap() failed...\n");
+        close(fd);
+        return 1;
+    }
+
+    div_control = virtual_base + DIV_CONTROL_0_BASE;
+    div_data    = virtual_base + DIV_DATA_0_BASE;
+
+    printf("------ FPGA Divider Test ------\n");
+	printf("------>Finished initializing HPS/FPGA system<-------\n");
+
+    for (j = 0; j < 30; j++) {
+        reset_system();
+        start_div(test_cases[j][0], test_cases[j][1]);
+        read_output(test_cases[j][0], test_cases[j][1]);
+    }
+
+    printf("Final Result: %d/%d correct\n", div_success, div_total);
+
+    if (div_success == div_total) {
+        printf("All tests passed.\n");
+    } else {
+        printf("Some tests failed.\n");
+    }
+
+    if (munmap(virtual_base, LW_SIZE) != 0) {
+        printf("ERROR: munmap() failed...\n");
+        close(fd);
+        return 1;
+    }
+
+    close(fd);
+    return 0;
+}

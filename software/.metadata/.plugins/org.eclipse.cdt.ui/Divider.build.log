@@ -1,0 +1,18 @@
+09:48:00 **** Incremental Build of configuration Debug for project Divider ****
+make all 
+Building file: ../main.c
+Invoking: GCC C Compiler
+arm-linux-gnueabihf-gcc -I/usr/local/Quartus-EDS-14.0/embedded/ip/altera/hps/altera_hps/hwlib/include -O0 -g3 -Wall -c -fmessage-length=0 -MMD -MP -MF"main.d" -MT"main.d" -o "main.o" "../main.c"
+../main.c: In function ‘read_output’:
+../main.c:56:24: warning: variable ‘num_echo’ set but not used [-Wunused-but-set-variable]
+../main.c:56:14: warning: variable ‘den_echo’ set but not used [-Wunused-but-set-variable]
+Finished building: ../main.c
+ 
+Building target: Divider
+Invoking: GCC C Linker
+arm-linux-gnueabihf-gcc  -o "Divider"  ./main.o   -lpthread -lm -lrt
+Finished building target: Divider
+ 
+
+09:48:01 Build Finished (took 256ms)
+
